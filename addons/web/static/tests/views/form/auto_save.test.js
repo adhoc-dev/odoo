@@ -15,8 +15,11 @@ import {
     mountViewInDialog,
     mountWithCleanup,
     onRpc,
+    patchWithCleanup,
 } from "../../web_test_helpers";
 
+import { onWillStart } from "@odoo/owl";
+import { X2ManyFieldDialog } from "@web/views/fields/relational_utils";
 import { WebClient } from "@web/webclient/webclient";
 
 onRpc("has_group", () => true);
@@ -1058,5 +1061,62 @@ test(`doesn't autosave while a x2many list row is being edited (visibility chang
     expect(`.o_selected_row`).toHaveCount(0);
 
     await hideTab();
+    expect.verifySteps(["web_save"]);
+});
+
+test(`x2many record added while the form is being autosaved (visibility change)`, async () => {
+    Partner._fields.child_ids = fields.One2many({ string: "one2many field", relation: "partner" });
+    Partner._records[0].child_ids = [];
+    onRpc("web_save", () => {
+        expect.step("web_save");
+    });
+    patchWithCleanup(X2ManyFieldDialog.prototype, {
+        setup() {
+            super.setup();
+            // the record of the dialog has already been created at this point, but the dialog isn't
+            // mounted yet, so the form view still considers that no dialog is open and may autosave
+            onWillStart(async () => {
+                await hideTab();
+                await animationFrame();
+            });
+        },
+    });
+    await mountView({
+        resModel: "partner",
+        type: "form",
+        arch: `
+            <form>
+                <field name="expertise"/>
+                <field name="child_ids">
+                    <kanban>
+                        <templates>
+                            <t t-name="card">
+                                <field name="name"/>
+                            </t>
+                        </templates>
+                    </kanban>
+                    <form>
+                        <field name="name"/>
+                    </form>
+                </field>
+            </form>
+        `,
+        resId: 1,
+    });
+    await fieldInput("expertise").edit("HR");
+
+    // the form view is saved while the dialog is being opened, which recreates the x2many list
+    await contains(`.o-kanban-button-new`).click();
+    expect.verifySteps(["web_save"]);
+    expect(`.modal`).toHaveCount(1);
+
+    // the record of the dialog belongs to the previous list, it must still be added to the new one
+    await fieldInput("name").edit("Test McTest");
+    await contains(`.modal .o_form_button_save`).click();
+    expect(`.modal`).toHaveCount(0);
+    expect(`.o_kanban_record:not(.o_kanban_ghost)`).toHaveCount(1);
+    expect(`.o_kanban_record:not(.o_kanban_ghost)`).toHaveText("Test McTest");
+
+    await contains(`.o_form_button_save`).click();
     expect.verifySteps(["web_save"]);
 });

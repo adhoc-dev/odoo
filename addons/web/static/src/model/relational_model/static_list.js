@@ -414,6 +414,9 @@ export class StaticList extends DataPoint {
 
     async _addRecord(record, { position } = {}) {
         const command = [x2ManyCommands.CREATE, record._virtualId];
+        // the record may have been created on a previous instance of this list (e.g. the form view
+        // was saved while the record was being edited in a dialog), so put it back in the cache
+        this._cache[record._virtualId] = record;
         if (position === "top") {
             this.records.unshift(record);
             if (this.records.length > this.limit) {
